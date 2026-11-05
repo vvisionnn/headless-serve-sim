@@ -1,6 +1,6 @@
 {
   "name": "headless-serve-sim",
-  "version": "0.0.42",
+  "version": "0.1.0",
   "description": "Boot, stream and drive Apple simulators and connected iPhones and iPads headlessly with headless-serve-sim, from the CLI or its MCP server.",
   "author": {
     "name": "vvisionnn"
