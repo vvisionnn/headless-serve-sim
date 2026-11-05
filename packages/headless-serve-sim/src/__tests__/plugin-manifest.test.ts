@@ -35,6 +35,16 @@ describe("claude plugin manifest", () => {
     expect(existsSync(resolve(source, "skills/headless-serve-sim/SKILL.md"))).toBe(true);
   });
 
+  test("installing the plugin also gives the agent the device tools over MCP", () => {
+    // The skill drives the CLI; the MCP server is the same CLI, so the plugin
+    // starts it with the binary the user installed.
+    const servers = readJson(PLUGIN).mcpServers as Record<
+      string,
+      { command: string; args: string[] }
+    >;
+    expect(servers["headless-serve-sim"]).toEqual({ command: "headless-serve-sim", args: ["mcp"] });
+  });
+
   test("the plugin version tracks the package version", () => {
     expect(readJson(PLUGIN).version).toBe(readJson(PACKAGE).version);
   });
