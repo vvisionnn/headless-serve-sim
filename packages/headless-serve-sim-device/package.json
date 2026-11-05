@@ -1,0 +1,11 @@
+{
+  "name": "headless-serve-sim-device",
+  "version": "0.0.0",
+  "description": "Physical-device side of headless-serve-sim: the Rust helper that streams a connected iPhone or iPad and drives its input and accessibility.",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "build:device": "./build.sh",
+    "test:device": "cargo test"
+  }
+}

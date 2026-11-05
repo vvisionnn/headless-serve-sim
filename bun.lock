@@ -72,6 +72,10 @@
         "react-dom",
       ],
     },
+    "packages/headless-serve-sim-device": {
+      "name": "headless-serve-sim-device",
+      "version": "0.0.0",
+    },
   },
   "catalog": {
     "@types/bun": "1.3.14",
@@ -438,6 +442,8 @@
     "headless-serve-sim-binary": ["headless-serve-sim-binary@workspace:packages/headless-serve-sim-binary"],
 
     "headless-serve-sim-client": ["headless-serve-sim-client@workspace:packages/headless-serve-sim-client"],
+
+    "headless-serve-sim-device": ["headless-serve-sim-device@workspace:packages/headless-serve-sim-device"],
 
     "ieee754": ["ieee754@1.2.1", "", {}, "sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA=="],
 

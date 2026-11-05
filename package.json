@@ -6,6 +6,7 @@
   "scripts": {
     "build": "bun run --filter '*' build",
     "build:swift": "bun run --cwd packages/headless-serve-sim-binary build:swift",
+    "build:device": "bun run --cwd packages/headless-serve-sim-device build:device",
     "check": "bun run check:static && bun run test",
     "check:static": "bun run format:check && bun run lint && bun run typecheck && bun run check:test-safety && bun run check:host-command-seam && bun run knip",
     "check:host-command-seam": "bun run scripts/check-host-command-seam.ts",
