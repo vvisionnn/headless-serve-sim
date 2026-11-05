@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "path";
-import { resolveUnembeddedHelperBinary } from "../helper-binary";
+import { resolveUnembeddedDeviceHelper, resolveUnembeddedHelperBinary } from "../helper-binary";
 
 const runtimeDir = "/workspace/packages/headless-serve-sim/dist";
 const packagedHelper = resolve(runtimeDir, "headless-serve-sim-bin");
@@ -24,5 +24,25 @@ describe("unembedded helper binary resolution", () => {
 
   test("never returns a present but non-executable helper", () => {
     expect(resolveUnembeddedHelperBinary(runtimeDir, () => false)).toBeNull();
+  });
+});
+
+describe("unembedded device helper resolution", () => {
+  const packagedDevice = resolve(runtimeDir, "headless-serve-sim-device");
+  const workspaceDevice = resolve(
+    runtimeDir,
+    "../../headless-serve-sim-device/bin/headless-serve-sim-device",
+  );
+
+  test("uses the executable packaged beside the Node bundle", () => {
+    expect(resolveUnembeddedDeviceHelper(runtimeDir, (path) => path === packagedDevice)).toBe(
+      packagedDevice,
+    );
+  });
+
+  test("falls back to the device workspace during source development", () => {
+    expect(resolveUnembeddedDeviceHelper(runtimeDir, (path) => path === workspaceDevice)).toBe(
+      workspaceDevice,
+    );
   });
 });

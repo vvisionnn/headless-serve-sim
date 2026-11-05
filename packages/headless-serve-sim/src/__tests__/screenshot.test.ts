@@ -184,3 +184,30 @@ describe("screenshot capture module", () => {
     ).resolves.toBe("/workspace/screenshot-1234.jpg");
   });
 });
+
+describe("screenshot on a physical device", () => {
+  const PHONE = "00008112-0001193E21FB401E";
+
+  test("saves the PNG its helper serves, without simctl", async () => {
+    const host = createScriptedHostCommands([]);
+    const written: Array<[string, Uint8Array]> = [];
+    const capture = createScreenshotCapture(host, {
+      devicePng: async (udid) => (udid === PHONE ? new Uint8Array([0x89, 0x50]) : new Uint8Array()),
+      writeFile: (path, data) => written.push([path, data]),
+    });
+
+    expect(
+      await capture.capture(PHONE, { path: "/tmp/phone.png", type: "png", quiet: false }),
+    ).toBe("/tmp/phone.png");
+    expect(written).toEqual([["/tmp/phone.png", new Uint8Array([0x89, 0x50])]]);
+    expect(host.calls).toHaveLength(0);
+  });
+
+  test("refuses simulator-only options", async () => {
+    const capture = createScreenshotCapture(createScriptedHostCommands([]), {
+      devicePng: async () => new Uint8Array(),
+      writeFile: () => {},
+    });
+    await expect(capture.capture(PHONE, { type: "jpeg", quiet: false })).rejects.toThrow("PNG");
+  });
+});

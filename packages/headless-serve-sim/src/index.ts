@@ -18,7 +18,15 @@ import { STATE_DIR, stateFileForDevice, listStateFiles } from "./state";
 import { reapOrphanHelpers } from "./orphan-helpers";
 import { textToKeyEvents, UnsupportedCharacterError, sendKeyEventsToWs } from "./text-to-keys";
 import { dirnameOf, sleepSync, isPortFree, servePreview, type PreviewServer } from "./runtime";
-import { findBootedDevice, pickDefaultStreamDevices, resolveDevice } from "./device";
+import {
+  deviceDiscovery,
+  deviceKind,
+  findBootedDevice,
+  listPhysicalDevices,
+  pickDefaultStreamDevices,
+  resolveDevice,
+  useDeviceHelper,
+} from "./device";
 import { document } from "./document-import";
 import { permissions } from "./permissions";
 import { statusBar } from "./status-bar";
@@ -52,11 +60,15 @@ import {
 import { debugCli, debugHelper, debugState } from "./debug";
 import type { CommandRequest, CommandResult, CommandTask } from "./runtime/host-commands";
 import { createNodeHostCommands } from "./runtime/node-host-commands";
-import { resolveUnembeddedHelperBinary } from "./helper-binary";
+import { resolveUnembeddedDeviceHelper, resolveUnembeddedHelperBinary } from "./helper-binary";
 import { resolveNativeSourceRoot } from "./native-source-root";
 import { resolveSimulatorApp, withSimulatorFrameworkPath } from "./xcode-layout";
 import { ensureTouchService } from "./touch-service";
 import { cliTouchPayload } from "./cli-touch";
+import { serveMcp } from "./mcp/server";
+import packageJson from "../package.json" with { type: "json" };
+import { createTools } from "./agent/tools";
+import { createNodeToolHost } from "./agent/node-host";
 
 // `import.meta.dir` is Bun-only; resolve once via fileURLToPath so the bundled
 // CLI works under plain `node` too.
@@ -97,6 +109,8 @@ const permissionsDependencies = {
 // real file on disk; inside a compiled binary it points at bun's virtual FS
 // and we extract the bytes to a cached location on first use.
 import swiftHelperEmbeddedPath from "../../headless-serve-sim-binary/bin/headless-serve-sim-bin" with { type: "file" };
+// The physical-device helper is embedded the same way.
+import deviceHelperEmbeddedPath from "../../headless-serve-sim-device/bin/headless-serve-sim-device" with { type: "file" };
 
 interface ServerState {
   pid: number;
@@ -106,6 +120,7 @@ interface ServerState {
   streamUrl: string;
   wsUrl: string;
   headed: boolean;
+  kind?: "simulator" | "physical";
 }
 
 function ensureStateDir() {
@@ -186,7 +201,8 @@ function readStateFile(file: string): ServerState | null {
     // When that happens the helper keeps accepting /stream.mjpeg connections
     // but never emits frames, so clients hang on "Connecting...". Detect and
     // recycle here so --detach / --list always return a working stream.
-    const booted = getBootedUdids();
+    // Phones have no boot state; their helper exits when the link is lost.
+    const booted = deviceKind(state.device) === "simulator" ? getBootedUdids() : null;
     if (booted && !booted.has(state.device)) {
       debugState(
         "helper pid %d bound to non-booted device %s — killing stale helper",
@@ -235,14 +251,17 @@ function writeState(state: ServerState) {
 
 function makeServerState(pid: number, port: number, device: string, headed: boolean): ServerState {
   const host = "127.0.0.1";
+  // A physical device's helper streams HEVC only.
+  const stream = deviceKind(device) === "physical" ? "stream.avcc" : "stream.mjpeg";
   return {
     pid,
     port,
     device,
     url: `http://${host}:${port}`,
-    streamUrl: `http://${host}:${port}/stream.mjpeg`,
+    streamUrl: `http://${host}:${port}/${stream}`,
     wsUrl: `ws://${host}:${port}/ws`,
     headed,
+    kind: deviceKind(device),
   };
 }
 
@@ -262,24 +281,26 @@ function clearState(udid?: string) {
   }
 }
 
-function findHelperBinary(): string {
-  const isEmbedded = swiftHelperEmbeddedPath.startsWith("/$bunfs/");
-
-  if (!isEmbedded) {
-    const helper = resolveUnembeddedHelperBinary(__dirname);
-    if (helper) return helper;
+/** A helper binary: from the workspace in development, else extracted from
+ *  the compiled executable to a cache dir keyed by content hash, so updates
+ *  replace the previous extraction. */
+function materializeHelper(
+  embeddedPath: string,
+  unembedded: string | null,
+  name: string,
+  build: string,
+): string {
+  if (!embeddedPath.startsWith("/$bunfs/")) {
+    if (unembedded) return unembedded;
     throw new Error(
-      `headless-serve-sim-bin not found or not executable. Run 'bun run build:swift' first.\nChecked beside ${__dirname} and in the native workspace package.`,
+      `${name} not found or not executable. Run '${build}' first.\nChecked beside ${__dirname} and in its workspace package.`,
     );
   }
-
-  // Compiled `bun --compile` binary: extract embedded bytes to a cache dir
-  // keyed by content hash so updates replace the previous extraction.
-  const bytes = readFileSync(swiftHelperEmbeddedPath);
+  const bytes = readFileSync(embeddedPath);
   const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
   const cacheDir = resolve(homedir(), "Library/Caches/headless-serve-sim");
   mkdirSync(cacheDir, { recursive: true });
-  const extracted = resolve(cacheDir, `headless-serve-sim-bin-${hash}`);
+  const extracted = resolve(cacheDir, `${name}-${hash}`);
   if (!existsSync(extracted)) {
     writeFileSync(extracted, bytes);
     chmodSync(extracted, 0o755);
@@ -296,6 +317,33 @@ function findHelperBinary(): string {
   }
   return extracted;
 }
+
+function findHelperBinary(): string {
+  return materializeHelper(
+    swiftHelperEmbeddedPath,
+    resolveUnembeddedHelperBinary(__dirname),
+    "headless-serve-sim-bin",
+    "bun run build:swift",
+  );
+}
+
+/** The helper that streams and drives a connected iPhone or iPad. */
+function findDeviceHelperBinary(): string {
+  return materializeHelper(
+    deviceHelperEmbeddedPath,
+    resolveUnembeddedDeviceHelper(__dirname),
+    "headless-serve-sim-device",
+    "bun run build:device",
+  );
+}
+
+useDeviceHelper(() => {
+  try {
+    return findDeviceHelperBinary();
+  } catch {
+    return null;
+  }
+});
 
 function developerDir(): string | null {
   try {
@@ -346,6 +394,9 @@ function helperSpawnEnv(): NodeJS.ProcessEnv {
 // ─── Device helpers ───
 
 function getDeviceName(udid: string): string | null {
+  if (deviceKind(udid) === "physical") {
+    return listPhysicalDevices().find((d) => d.udid === udid)?.name ?? null;
+  }
   try {
     const output = runHostSync(
       {
@@ -558,6 +609,8 @@ interface SpawnHelperOptions {
   host: string;
   listenHost?: string;
   logFile: string;
+  /** The simulator helper logs "Capture started"; the device helper streams on demand. */
+  awaitCapture: boolean;
 }
 
 /** Wait for the helper to become ready (health check + capture started). */
@@ -566,6 +619,7 @@ async function waitForHelperReady(
   url: string,
   logFile: string,
   isAlive: () => boolean,
+  awaitCapture: boolean,
 ): Promise<{ ready: boolean; log: string }> {
   let ready = false;
   const startedAt = Date.now();
@@ -592,7 +646,7 @@ async function waitForHelperReady(
     debugHelper("helper pid=%d /health never responded (%dms)", pid, Date.now() - startedAt);
   }
 
-  if (ready) {
+  if (ready && awaitCapture) {
     // Wait for capture to start or process to exit
     const captureStartedAt = Date.now();
     const captureDeadline = captureStartedAt + 8_000;
@@ -669,6 +723,7 @@ async function spawnHelperDetached(opts: SpawnHelperOptions): Promise<{
     url,
     logFile,
     () => !childExited && isProcessAlive(childPid),
+    opts.awaitCapture,
   );
 
   return { ready, pid: childPid, exited: childExited || !isProcessAlive(childPid), log };
@@ -708,6 +763,7 @@ async function spawnHelperAttached(opts: SpawnHelperOptions): Promise<{
     url,
     logFile,
     () => !childExited && isProcessAlive(childPid),
+    opts.awaitCapture,
   );
 
   return { ready, child, log };
@@ -726,12 +782,15 @@ async function startHelper(
     opts.detach,
     opts.headed,
   );
-  if (opts.attachOnly) await requireAlreadyBooted(udid);
-  else await ensureBooted(udid, opts.headed);
-  await ensureTouchService(hostCommands, udid);
+  const physical = deviceKind(udid) === "physical";
+  if (!physical) {
+    if (opts.attachOnly) await requireAlreadyBooted(udid);
+    else await ensureBooted(udid, opts.headed);
+    await ensureTouchService(hostCommands, udid);
+  }
 
   const host = "127.0.0.1";
-  const helperPath = findHelperBinary();
+  const helperPath = physical ? findDeviceHelperBinary() : findHelperBinary();
   const logFile = join(STATE_DIR, `server-${udid}.log`);
   debugHelper("helper binary=%s logFile=%s", helperPath, logFile);
   const spawnOpts: SpawnHelperOptions = {
@@ -739,8 +798,11 @@ async function startHelper(
     udid,
     port,
     host,
-    listenHost: opts.helperHost,
+    // A phone's helper drives a real device: it stays on loopback, reachable
+    // from elsewhere only through the preview's token-checked proxy.
+    listenHost: physical ? undefined : opts.helperHost,
     logFile,
+    awaitCapture: !physical,
   };
 
   let lastLog = "";
@@ -786,6 +848,40 @@ async function startHelper(
 
 // ─── Commands ───
 
+/** The MCP server on stdio: every device tool, for simulators and phones. */
+async function mcp() {
+  // stdout carries the protocol; anything else goes to stderr.
+  console.log = console.error;
+  const toolHost = createNodeToolHost(hostCommands, deviceDiscovery(), {
+    async ensureServer(udid) {
+      const running = readState(udid);
+      if (running) return { url: running.url, wsUrl: running.wsUrl };
+      reapOrphanHelpers(hostCommands, trackedHelperPids(), { udid });
+      const port = await findAvailablePort(3100);
+      await startHelper(udid, port, { detach: true, headed: false });
+      const state = readState(udid);
+      if (!state) throw new Error(`The helper for ${udid} did not start.`);
+      return { url: state.url, wsUrl: state.wsUrl };
+    },
+    async bootSimulator(udid) {
+      await ensureBooted(udid, false);
+    },
+    async shutdownSimulator(udid) {
+      const state = readState(udid);
+      if (state) stopProcess(state.pid);
+      clearState(udid);
+      shutdownDeviceQuietly(udid);
+    },
+    served: () => new Set(readAllStates().map((s) => s.device)),
+  });
+  await serveMcp(
+    process.stdin,
+    process.stdout,
+    { name: "headless-serve-sim", version: packageJson.version },
+    createTools(toolHost),
+  );
+}
+
 /** Foreground follow mode (default). Stays attached, cleans up on Ctrl+C. */
 async function follow(devices: string[], startPort: number, quiet: boolean, headed: boolean) {
   debugCli("follow devices=%o startPort=%d headed=%s", devices, startPort, headed);
@@ -828,7 +924,7 @@ async function follow(devices: string[], startPort: number, quiet: boolean, head
     // Return existing server if already running
     const existing = readState(udid);
     if (existing) {
-      await ensureTouchService(hostCommands, udid);
+      if (deviceKind(udid) === "simulator") await ensureTouchService(hostCommands, udid);
       if (!quiet) {
         const name = getDeviceName(udid) ?? udid;
         if (udids.length > 1) console.log(`\n==> ${name} (${udid}) <==`);
@@ -1017,7 +1113,7 @@ async function detach(
     });
     const existing = readState(udid);
     if (existing) {
-      await ensureTouchService(hostCommands, udid);
+      if (deviceKind(udid) === "simulator") await ensureTouchService(hostCommands, udid);
       states.push(existing);
       if (defaultCandidates) break;
       continue;
@@ -1323,7 +1419,9 @@ async function rotate(orientation: string, deviceArg?: string) {
     process.exit(1);
   }
 
-  if (await nativeInput(state.device, { orientation })) return;
+  // A physical device turns through its helper's socket, like a simulator.
+  if (deviceKind(state.device) !== "physical" && (await nativeInput(state.device, { orientation })))
+    return;
   return new Promise<void>((resolve, reject) => {
     const ws = new WebSocket(state.wsUrl);
     ws.binaryType = "arraybuffer";
@@ -1354,7 +1452,11 @@ async function button(buttonName = "home", deviceArg?: string) {
     process.exit(1);
   }
 
-  if (await nativeInput(state.device, { button: buttonName })) return;
+  if (
+    deviceKind(state.device) === "simulator" &&
+    (await nativeInput(state.device, { button: buttonName }))
+  )
+    return;
   return new Promise<void>((resolve, reject) => {
     const ws = new WebSocket(state.wsUrl);
     ws.binaryType = "arraybuffer";
@@ -2469,6 +2571,13 @@ Examples:
   });
 
 const deviceOpt = ["-d, --device <udid>", "Target a specific simulator by udid"] as const;
+
+program
+  .command("mcp")
+  .description(
+    "Serve the device tools to an AI agent over MCP (stdio): screenshots, the accessibility tree, touch, typing, apps and settings, for simulators and connected iPhones/iPads",
+  )
+  .action(() => mcp());
 
 program
   .command("gesture")

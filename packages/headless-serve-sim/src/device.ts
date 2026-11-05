@@ -19,11 +19,39 @@ export interface DefaultStreamDevice {
   state: string;
 }
 
+/** A phone or tablet reachable over USB or the network. */
+export interface PhysicalDevice {
+  udid: string;
+  name: string | null;
+  model: string | null;
+  osVersion: string | null;
+  connection: "usb" | "network";
+}
+
+export type DeviceKind = "simulator" | "physical";
+
 export interface DeviceDiscovery {
   findBootedDevice(): string | null;
   pickDefaultStreamDevices(): DefaultStreamDevice[];
   resolveDevice(nameOrUDID: string): string | null;
+  listPhysicalDevices(): PhysicalDevice[];
 }
+
+const SIMULATOR_UDID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+/** `00008112-0001193E21FB401E` since the A12, 40 hex digits before it. */
+const PHYSICAL_UDID = /^(?:[0-9A-F]{8}-[0-9A-F]{16}|[0-9A-F]{40})$/i;
+
+/** A simulator's or a physical device's UDID. */
+export function isDeviceUdid(udid: string): boolean {
+  return SIMULATOR_UDID.test(udid) || PHYSICAL_UDID.test(udid);
+}
+
+export function deviceKind(udid: string): DeviceKind {
+  return PHYSICAL_UDID.test(udid) ? "physical" : "simulator";
+}
+
+/** Path of the physical-device helper, or null where it isn't available. */
+export type DeviceHelperPath = () => string | null;
 
 function simctlDevices(host: HostCommands, bootedOnly = false): SimctlDevicesJson {
   const args = ["simctl", "list", "devices"];
@@ -36,8 +64,23 @@ function simctlDevices(host: HostCommands, bootedOnly = false): SimctlDevicesJso
   return JSON.parse(result.stdout.toString()) as SimctlDevicesJson;
 }
 
-export function createDeviceDiscovery(host: HostCommands): DeviceDiscovery {
+export function createDeviceDiscovery(
+  host: HostCommands,
+  deviceHelper: DeviceHelperPath = () => null,
+): DeviceDiscovery {
+  const listPhysicalDevices = (): PhysicalDevice[] => {
+    const helper = deviceHelper();
+    if (!helper) return [];
+    try {
+      const result = host.run({ executable: helper, args: ["list"], timeoutMs: 10_000 }, "sync");
+      if (result.exitCode !== 0) return [];
+      return JSON.parse(result.stdout.toString()) as PhysicalDevice[];
+    } catch {
+      return [];
+    }
+  };
   return {
+    listPhysicalDevices,
     findBootedDevice(): string | null {
       try {
         const data = simctlDevices(host, true);
@@ -62,7 +105,7 @@ export function createDeviceDiscovery(host: HostCommands): DeviceDiscovery {
       }
     },
     resolveDevice(nameOrUDID: string): string | null {
-      if (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i.test(nameOrUDID)) {
+      if (SIMULATOR_UDID.test(nameOrUDID) || PHYSICAL_UDID.test(nameOrUDID)) {
         return nameOrUDID;
       }
       try {
@@ -73,12 +116,49 @@ export function createDeviceDiscovery(host: HostCommands): DeviceDiscovery {
           }
         }
       } catch {}
-      return null;
+      const wanted = nameOrUDID.toLowerCase();
+      return listPhysicalDevices().find((d) => d.name?.toLowerCase() === wanted)?.udid ?? null;
     },
   };
 }
 
-const productionDeviceDiscovery = createDeviceDiscovery(createNodeHostCommands());
+let productionDeviceHelper: DeviceHelperPath = () => null;
+
+/** Where the CLI finds its physical-device helper (it may need extracting first). */
+export function useDeviceHelper(path: DeviceHelperPath): void {
+  productionDeviceHelper = path;
+}
+
+const productionHost = createNodeHostCommands();
+const productionDeviceDiscovery = createDeviceDiscovery(productionHost, () =>
+  productionDeviceHelper(),
+);
+
+/** Like {@link listPhysicalDevices}, without blocking the event loop. */
+export async function listPhysicalDevicesAsync(): Promise<PhysicalDevice[]> {
+  const helper = productionDeviceHelper();
+  if (!helper) return [];
+  try {
+    const result = await productionHost.run({
+      executable: helper,
+      args: ["list"],
+      timeoutMs: 10_000,
+    });
+    return result.exitCode === 0 ? (JSON.parse(result.stdout.toString()) as PhysicalDevice[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Discovery for callers that handle an unresolved device themselves. */
+export function deviceDiscovery(): DeviceDiscovery {
+  return productionDeviceDiscovery;
+}
+
+/** Phones and tablets reachable over USB or the network. */
+export function listPhysicalDevices(): PhysicalDevice[] {
+  return productionDeviceDiscovery.listPhysicalDevices();
+}
 
 /**
  * UDID of a booted simulator, or null if none is booted. Prefers an iOS device

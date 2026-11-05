@@ -189,3 +189,12 @@ describe("phone preview route", () => {
     expect(reply).toBe("echo:hello");
   });
 });
+
+test("a phone link works for a physical device too", () => {
+  const ipad = "00008112-0001193E21FB401E";
+  const link = createHmac("sha256", TOKEN).update(ipad).digest("base64url");
+  expect(parsePhonePreviewPath(`/phone/${link}/${ipad}/stream.avcc`, TOKEN)).toMatchObject({
+    device: ipad,
+    endpoint: "stream.avcc",
+  });
+});

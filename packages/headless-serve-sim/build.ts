@@ -40,6 +40,14 @@ const packagedHelper = resolve(distDir, "headless-serve-sim-bin");
 copyFileSync(resolve(nativeRoot, "bin/headless-serve-sim-bin"), packagedHelper);
 chmodSync(packagedHelper, 0o755);
 
+// The physical-device helper (Rust), beside the simulator one.
+const packagedDeviceHelper = resolve(distDir, "headless-serve-sim-device");
+copyFileSync(
+  resolve(root, "../headless-serve-sim-device/bin/headless-serve-sim-device"),
+  packagedDeviceHelper,
+);
+chmodSync(packagedDeviceHelper, 0o755);
+
 const packagedNativeSources = resolve(distDir, "native-sources");
 for (const component of [
   "SimAXSettings",

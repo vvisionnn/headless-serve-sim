@@ -32,6 +32,7 @@
   "files": [
     "dist/headless-serve-sim.js",
     "dist/headless-serve-sim-bin",
+    "dist/headless-serve-sim-device",
     "dist/middleware.js",
     "dist/middleware.cjs",
     "dist/native-sources",
@@ -66,6 +67,7 @@
   "scripts": {
     "build": "bun run build.ts",
     "build:swift": "bun run --cwd ../headless-serve-sim-binary build:swift",
+    "build:device": "bun run --cwd ../headless-serve-sim-device build:device",
     "benchmark:stream-quality": "bun run scripts/stream-quality-benchmark.ts",
     "benchmark:stream-performance": "bun run scripts/stream-performance-benchmark.ts",
     "report:stream-performance": "bun run scripts/stream-performance-report.ts",

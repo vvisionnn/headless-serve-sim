@@ -1,8 +1,10 @@
+import { readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
-import { findBootedDevice, resolveDevice } from "./device";
+import { deviceKind, findBootedDevice, resolveDevice } from "./device";
 import type { HostCommands } from "./runtime/host-commands";
 import { createNodeHostCommands } from "./runtime/node-host-commands";
 import { activeDisplayId } from "./active-display";
+import { stateFileForDevice } from "./state";
 
 // ─── Argument parsing ───
 //
@@ -115,6 +117,9 @@ interface ScreenshotCaptureOptions {
   cwd?: () => string;
   resolvePath?: (...paths: string[]) => string;
   activeDisplay?: (udid: string) => Promise<ScreenshotDisplay | undefined>;
+  /** A physical device's screen as PNG, from its helper. */
+  devicePng?: (udid: string) => Promise<Uint8Array>;
+  writeFile?: (path: string, data: Uint8Array) => void;
 }
 
 export interface ScreenshotCaptureModule {
@@ -134,6 +139,16 @@ export function createScreenshotCapture(
       const outPath = request.path
         ? resolvePath(request.path)
         : resolvePath(cwd(), `screenshot-${now()}.${extForType(request.type)}`);
+      if (deviceKind(udid) === "physical") {
+        if (request.type !== "png" || request.display || request.mask)
+          throw new Error(
+            "A physical device's screenshot is a PNG of its screen; --type, --display and --mask are for simulators.",
+          );
+        if (!options.devicePng || !options.writeFile)
+          throw new Error("Physical devices are unavailable here.");
+        options.writeFile(outPath, await options.devicePng(udid));
+        return outPath;
+      }
       const args = ["simctl", "io", udid, "screenshot", "--type", request.type];
       const display = request.display ?? (await options.activeDisplay?.(udid));
       if (display) args.push("--display", display);
@@ -156,6 +171,19 @@ export function createScreenshotCapture(
   };
 }
 
+/** The PNG a physical device's running helper serves. */
+async function helperScreenshot(udid: string): Promise<Uint8Array> {
+  let url: string;
+  try {
+    url = (JSON.parse(readFileSync(stateFileForDevice(udid), "utf8")) as { url: string }).url;
+  } catch {
+    throw new Error(`No helper is running for ${udid}. Run \`headless-serve-sim ${udid}\` first.`);
+  }
+  const res = await fetch(`${url}/screenshot`);
+  if (!res.ok) throw new Error(`Screenshot failed: HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 let productionCapture: ScreenshotCaptureModule | null = null;
 
 function productionScreenshotCapture(): ScreenshotCaptureModule {
@@ -163,6 +191,8 @@ function productionScreenshotCapture(): ScreenshotCaptureModule {
     const host = createNodeHostCommands();
     productionCapture = createScreenshotCapture(host, {
       activeDisplay: (udid) => activeDisplayId(host, udid),
+      devicePng: helperScreenshot,
+      writeFile: (path, data) => writeFileSync(path, data),
     });
   }
   return productionCapture;

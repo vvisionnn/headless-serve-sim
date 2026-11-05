@@ -86,6 +86,7 @@ jobs:
           "
 
           bun run build:swift
+          bun run build:device
           bun run build
 
           bun pm pack --filename headless-serve-sim.tgz

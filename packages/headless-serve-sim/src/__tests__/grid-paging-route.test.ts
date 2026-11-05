@@ -181,3 +181,57 @@ describe("/grid/api simulator inventory", () => {
     }
   });
 });
+
+describe("/grid/api physical devices", () => {
+  test("lists connected phones next to simulators, ready to stream", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "grid-phone-test-"));
+    const host = createScriptedHostCommands(
+      Array.from({ length: 8 }, () => ({ result: { stdout: simctlList(1) } })),
+    );
+    const handler = createSimMiddleware(host, {
+      basePath: "/",
+      serveSimBin: "test-headless-serve-sim",
+      stateDir,
+      physicalDevices: async () => [
+        {
+          udid: "00008112-0001193E21FB401E",
+          name: "Andy’s iPad",
+          model: "iPad14,3",
+          osVersion: "27.2",
+          connection: "usb",
+        },
+      ],
+    });
+    const server = createServer((req, res) => handler(req, res));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const grid = (await (await fetch(`http://127.0.0.1:${port}/grid/api`)).json()) as {
+        devices: Array<Record<string, unknown>>;
+      };
+      const phones = (await (
+        await fetch(`http://127.0.0.1:${port}/api/physical-devices`)
+      ).json()) as unknown[];
+      expect(phones).toEqual([
+        {
+          udid: "00008112-0001193E21FB401E",
+          name: "Andy’s iPad",
+          model: "iPad14,3",
+          osVersion: "27.2",
+          connection: "usb",
+        },
+      ]);
+      expect(grid.devices.find((d) => d.device === "00008112-0001193E21FB401E")).toMatchObject({
+        name: "Andy’s iPad",
+        kind: "physical",
+        state: "Booted",
+        runtime: "iOS.27.2",
+        connection: "usb",
+        helper: null,
+      });
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+});

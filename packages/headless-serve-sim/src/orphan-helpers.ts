@@ -25,9 +25,10 @@ export interface RunningHelper {
  * "is a helper running". These helpers parse it.
  */
 
-/** UDID appearing as the helper's first argument. */
+/** UDID appearing as a helper's first argument: a simulator's for the
+ *  simulator helper, a phone's for the physical-device helper. */
 const HELPER_ARG_RE =
-  /headless-serve-sim-bin\S*\s+([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/i;
+  /(?:headless-serve-sim-bin\S*\s+([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})|headless-serve-sim-device\S*\s+([0-9A-F]{8}-[0-9A-F]{16}|[0-9A-F]{40}))(?:\s|$)/i;
 
 /**
  * Parse `ps -A -o pid=,command=` output into helper processes.
@@ -48,7 +49,7 @@ export function parseRunningHelpers(psOutput: string, selfPid?: number): Running
     const command = trimmed.slice(spaceAt + 1);
     const match = HELPER_ARG_RE.exec(command);
     if (!match) continue;
-    helpers.push({ pid, udid: match[1]!.toUpperCase() });
+    helpers.push({ pid, udid: (match[1] ?? match[2])!.toUpperCase() });
   }
   return helpers;
 }

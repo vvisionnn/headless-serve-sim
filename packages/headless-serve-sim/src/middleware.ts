@@ -19,6 +19,7 @@ import {
 } from "./helper-proxy";
 import { debugMw } from "./debug";
 import { resolveInstalledDeviceMetadata, type DeviceMetadata } from "./device-metadata";
+import { deviceKind, isDeviceUdid, listPhysicalDevicesAsync, type PhysicalDevice } from "./device";
 import { createExecUpgradeHandler, type UiRequestHandler } from "./exec-ws";
 import type { CommandResult, HostCommands } from "./runtime/host-commands";
 import { createNodeHostCommands } from "./runtime/node-host-commands";
@@ -317,7 +318,8 @@ async function readServeSimStates(
       // would accept connections yet never produce frames, leaving the
       // preview stuck on "Connecting...". Recycle the stale state so the
       // caller can spawn a fresh helper bound to whatever is booted.
-      if (booted && !booted.has(state.device)) {
+      // Phones have no boot state; their helper exits when the link is lost.
+      if (booted && deviceKind(state.device) === "simulator" && !booted.has(state.device)) {
         debugMw(
           "recycling stale helper pid=%d (device %s no longer booted)",
           state.pid,
@@ -363,6 +365,9 @@ export function phonePreviewToken(secret: string, device: string): string {
   return createHmac("sha256", secret).update(device).digest("base64url");
 }
 
+/** How stale the list of connected phones may get before a rescan. */
+const PHONE_RESCAN_MS = 3000;
+
 export function parsePhonePreviewPath(path: string, secret: string): PhonePreviewRoute | null {
   const parts = path.split("/");
   if (parts[1] !== "phone") return null;
@@ -372,7 +377,7 @@ export function parsePhonePreviewPath(path: string, secret: string): PhonePrevie
   } catch {
     return null;
   }
-  if (!/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i.test(device)) {
+  if (!isDeviceUdid(device)) {
     return null;
   }
   const token = phonePreviewToken(secret, device);
@@ -1114,6 +1119,8 @@ export interface SimMiddlewareOptions {
   helperHost?: string;
   /** Override installed-device metadata lookup for `/grid/api/frame`. Intended for tests. */
   resolveDeviceMetadata?: (udid: string) => Promise<DeviceMetadata | undefined>;
+  /** Connected iPhones/iPads to list beside the simulators. */
+  physicalDevices?: () => Promise<PhysicalDevice[]>;
 }
 
 function safeEqualString(a: string, b: string): boolean {
@@ -1190,6 +1197,27 @@ export function createSimMiddleware(hostCommands: HostCommands, options?: SimMid
   const codec = options?.codec ?? "auto";
   const phonePreview = options?.phonePreview ?? null;
   const resolveDeviceMetadata = options?.resolveDeviceMetadata ?? resolveInstalledDeviceMetadata;
+  // Phones are rescanned in the background (a scan takes most of a second);
+  // only the first listing waits for one.
+  const scanPhones = options?.physicalDevices ?? listPhysicalDevicesAsync;
+  let phones: PhysicalDevice[] | null = null;
+  let phonesAt = 0;
+  let phoneScan: Promise<void> | null = null;
+  const connectedPhones = async (): Promise<PhysicalDevice[]> => {
+    const rescan = () =>
+      (phoneScan ??= scanPhones()
+        .then((found) => {
+          phones = found;
+          phonesAt = Date.now();
+        })
+        .catch(() => {})
+        .finally(() => {
+          phoneScan = null;
+        }));
+    if (phones === null) await rescan();
+    else if (Date.now() - phonesAt > PHONE_RESCAN_MS) void rescan();
+    return phones ?? [];
+  };
   /** Per-request proxy descriptor, or null when proxying is off. */
   const proxyFor = (req: SimReq): { base: string; host: string; secure: boolean } | null => {
     if (!proxyHelpers) return null;
@@ -1516,29 +1544,58 @@ export function createSimMiddleware(hostCommands: HostCommands, options?: SimMid
     }
 
     // Grid JSON: every supported simulator, annotated with running helper info if any.
+    if (url === base + "/api/physical-devices") {
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(await connectedPhones()));
+      return;
+    }
+
     if (url === base + "/grid/api") {
       const states = await readStates();
       const helperByUdid = new Map(states.map((s) => [s.device, s] as const));
       const sims = await recentSimulators(hostCommands, simulatorList, now);
-      const devices = sims.map((d) => {
-        const helper = helperByUdid.get(d.udid);
+      const helperFor = (udid: string) => {
+        const helper = helperByUdid.get(udid);
         const remoteHelper = helper ? rewriteStateForRequestHost(helper, req.headers?.host) : null;
-        return {
-          device: d.udid,
-          name: d.name,
-          deviceTypeIdentifier: d.deviceTypeIdentifier,
-          runtime: d.runtime,
-          state: d.state,
-          helper: remoteHelper
-            ? {
-                port: remoteHelper.port,
-                url: remoteHelper.url,
-                streamUrl: remoteHelper.streamUrl,
-                wsUrl: remoteHelper.wsUrl,
-              }
-            : null,
-        };
-      });
+        return remoteHelper
+          ? {
+              port: remoteHelper.port,
+              url: remoteHelper.url,
+              streamUrl: remoteHelper.streamUrl,
+              wsUrl: remoteHelper.wsUrl,
+            }
+          : null;
+      };
+      const devices: Array<{
+        device: string;
+        name: string;
+        deviceTypeIdentifier?: string;
+        runtime: string;
+        state: string;
+        kind: "simulator" | "physical";
+        connection?: "usb" | "network";
+        helper: ReturnType<typeof helperFor>;
+      }> = sims.map((d) => ({
+        device: d.udid,
+        name: d.name,
+        deviceTypeIdentifier: d.deviceTypeIdentifier,
+        runtime: d.runtime,
+        state: d.state,
+        kind: "simulator" as const,
+        helper: helperFor(d.udid),
+      }));
+      // A phone needs no booting: it is ready whenever it is connected.
+      for (const phone of await connectedPhones()) {
+        devices.push({
+          device: phone.udid,
+          name: phone.name ?? phone.udid,
+          runtime: `iOS.${phone.osVersion ?? ""}`,
+          state: "Booted",
+          kind: "physical",
+          connection: phone.connection,
+          helper: helperFor(phone.udid),
+        });
+      }
       // Stable order: family (iPhone, iPad, Watch, TV, Vision, other) →
       // state (helper > booted > shutdown) → alpha. Keeps the most
       // commonly used devices visible without scrolling.
@@ -1653,7 +1710,7 @@ export function createSimMiddleware(hostCommands: HostCommands, options?: SimMid
         try {
           udid = (JSON.parse(body) as StartRequestBody).udid ?? "";
         } catch {}
-        if (!/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i.test(udid)) {
+        if (!isDeviceUdid(udid)) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: false, error: "Invalid or missing udid" }));
           return;

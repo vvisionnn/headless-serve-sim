@@ -22,3 +22,15 @@ export function resolveUnembeddedHelperBinary(
   ];
   return candidates.find(canExecute) ?? null;
 }
+
+/** The physical-device helper, beside the bundle or in its workspace package. */
+export function resolveUnembeddedDeviceHelper(
+  runtimeDir: string,
+  canExecute: IsExecutable = isExecutable,
+): string | null {
+  const candidates = [
+    resolve(runtimeDir, "headless-serve-sim-device"),
+    resolve(runtimeDir, "../../headless-serve-sim-device/bin/headless-serve-sim-device"),
+  ];
+  return candidates.find(canExecute) ?? null;
+}

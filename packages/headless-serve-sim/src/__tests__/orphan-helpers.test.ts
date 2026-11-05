@@ -168,3 +168,15 @@ describe("reapOrphanHelpers", () => {
     expect(reapOrphanHelpers(host, new Set(), { selfPid: 1 })).toEqual([]);
   });
 });
+
+describe("physical-device helpers", () => {
+  const IPAD = "00008112-0001193E21FB401E";
+
+  it("are found by their device UDID", () => {
+    const ps = [
+      psLine(77, IPAD, 3100, "headless-serve-sim-device"),
+      "78 /bin/headless-serve-sim-device list",
+    ].join("\n");
+    expect(parseRunningHelpers(ps)).toEqual([{ pid: 77, udid: IPAD }]);
+  });
+});
