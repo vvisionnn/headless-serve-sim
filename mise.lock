@@ -85,3 +85,6 @@ url = "https://nodejs.org/dist/v24.18.0/node-v24.18.0-darwin-arm64.tar.gz"
 [[tools.rust]]
 version = "1.99.1"
 backend = "core:rust"
+
+[tools.rust.options]
+components = "clippy,rustfmt"
