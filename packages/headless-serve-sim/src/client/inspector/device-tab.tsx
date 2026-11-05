@@ -1,5 +1,6 @@
 import { CameraTool } from "../components/camera-tool";
 import { DeviceViewTool } from "../components/device-view-tool";
+import { PhysicalDeviceNote } from "../components/physical-device-note";
 import { SimulatorControlsTool } from "../components/simulator-controls-tool";
 import { SimulatorSettingsTool } from "../components/simulator-settings-tool";
 import { StatusBarTool } from "../components/status-bar-tool";
@@ -17,9 +18,19 @@ export function DeviceTab({
   uiSettingsRevision,
   currentApp,
   foldable,
+  physical,
   view,
   onOrientationChange,
 }: InspectorProps) {
+  if (physical) {
+    const { onSlowAnimationsChange: _slow, onSoftwareKeyboard: _keyboard, ...deviceView } = view;
+    return (
+      <>
+        <DeviceViewTool {...deviceView} />
+        <PhysicalDeviceNote />
+      </>
+    );
+  }
   return (
     <>
       <SimulatorSettingsTool udid={udid} execToken={execToken} refreshKey={uiSettingsRevision} />

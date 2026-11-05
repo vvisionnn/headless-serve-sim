@@ -314,6 +314,9 @@ export function SimulatorView({
       ...(config.includeFrame === undefined && prev?.includeFrame !== undefined
         ? { includeFrame: prev.includeFrame }
         : {}),
+      ...(config.contentRotation === undefined && prev?.contentRotation !== undefined
+        ? { contentRotation: prev.contentRotation }
+        : {}),
     };
     if (
       prev &&
@@ -323,6 +326,7 @@ export function SimulatorView({
       prev.displayId === next.displayId &&
       prev.deviceComposition === next.deviceComposition &&
       prev.includeFrame === next.includeFrame &&
+      prev.contentRotation === next.contentRotation &&
       prev.interfaceOrientation === next.interfaceOrientation &&
       prev.activeDisplay?.id === next.activeDisplay?.id &&
       prev.activeDisplay?.rotation === next.activeDisplay?.rotation &&

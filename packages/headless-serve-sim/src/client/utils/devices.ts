@@ -56,3 +56,24 @@ export function runtimeOrder(runtime: string): number {
 export function runtimeLabel(runtime: string): string {
   return runtime.replace(/^([A-Za-z]+)\.(?=\d)/, "$1 ");
 }
+
+/** A physical iPhone/iPad's UDID (`00008112-0001193E21FB401E`, or 40 hex digits). */
+export function isPhysicalUdid(udid: string): boolean {
+  return /^(?:[0-9A-F]{8}-[0-9A-F]{16}|[0-9A-F]{40})$/i.test(udid);
+}
+
+/** Connected phones first: they need no booting, so they are ready to stream. */
+export function withPhones(
+  sims: SimDevice[],
+  phones: ReadonlyArray<{ udid: string; name?: string | null; osVersion?: string | null }>,
+): SimDevice[] {
+  return [
+    ...phones.map((p) => ({
+      udid: p.udid,
+      name: p.name ?? p.udid,
+      state: "Booted",
+      runtime: `iOS.${p.osVersion ?? ""}`,
+    })),
+    ...sims.filter((s) => !phones.some((p) => p.udid === s.udid)),
+  ];
+}

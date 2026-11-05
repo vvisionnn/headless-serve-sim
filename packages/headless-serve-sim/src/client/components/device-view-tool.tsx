@@ -33,8 +33,10 @@ export function DeviceViewTool({
   onZoomToFit?: () => void;
   /** Back to the device's real size, forgetting a chosen one. */
   onRealSize?: () => void;
-  onSlowAnimationsChange: (value: boolean) => void;
-  onSoftwareKeyboard: () => void;
+  /** Omitted for a physical device, which has no simulated animation speed. */
+  onSlowAnimationsChange?: (value: boolean) => void;
+  /** Omitted for a physical device, whose keyboard follows its focused field. */
+  onSoftwareKeyboard?: () => void;
 }) {
   return (
     <Section
@@ -66,13 +68,15 @@ export function DeviceViewTool({
           onChange={onScaleChange}
         />
       </SliderRow>
-      <Row label="Slow animations" icon={<Snail />}>
-        <Switch
-          label="Slow animations"
-          checked={slowAnimations}
-          onChange={onSlowAnimationsChange}
-        />
-      </Row>
+      {onSlowAnimationsChange && (
+        <Row label="Slow animations" icon={<Snail />}>
+          <Switch
+            label="Slow animations"
+            checked={slowAnimations}
+            onChange={onSlowAnimationsChange}
+          />
+        </Row>
+      )}
       {onKeyboardCaptureChange && (
         <Row
           label="Capture keyboard"
@@ -86,11 +90,13 @@ export function DeviceViewTool({
           />
         </Row>
       )}
-      <Row label="Software keyboard" icon={<TextCursorInput />}>
-        <Button variant="secondary" size="sm" onClick={onSoftwareKeyboard}>
-          Toggle
-        </Button>
-      </Row>
+      {onSoftwareKeyboard && (
+        <Row label="Software keyboard" icon={<TextCursorInput />}>
+          <Button variant="secondary" size="sm" onClick={onSoftwareKeyboard}>
+            Toggle
+          </Button>
+        </Row>
+      )}
     </Section>
   );
 }

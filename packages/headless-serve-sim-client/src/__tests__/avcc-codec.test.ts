@@ -387,3 +387,10 @@ describe("avcCodedSize", () => {
     expect(avcCodedSize(square.subarray(0, 10))).toBeNull();
   });
 });
+
+test("a codec announcement carries the RFC 6381 string of an Annex-B stream", () => {
+  const codec = Array.from(new TextEncoder().encode("hvc1.1.6.L153.B0"));
+  const [chunk] = new AvccDemuxer().push(frame(0x09, codec));
+  expect(chunk?.type).toBe("codec");
+  expect(new TextDecoder().decode(chunk!.payload)).toBe("hvc1.1.6.L153.B0");
+});

@@ -119,6 +119,34 @@ describe("simulator geometry helpers", () => {
     });
   });
 
+  test("the display size of a turned device buffer is the upright one", () => {
+    const device = {
+      width: 2784,
+      height: 1952,
+      orientation: "portrait" as const,
+      contentRotation: 90,
+    };
+    expect(displayStreamConfig(device)).toMatchObject({ width: 1952, height: 2784 });
+  });
+
+  test("a device's turned buffer is shown upright and touches map back onto it", () => {
+    // An iPad's display stream: a portrait interface in a landscape buffer,
+    // turned a quarter counter-clockwise.
+    const device = {
+      width: 2784,
+      height: 1952,
+      orientation: "portrait" as const,
+      contentRotation: 90,
+    };
+    const geometry = streamDisplayGeometry(device);
+
+    expect(geometry.displayConfig).toEqual({ ...device, width: 1952, height: 2784 });
+    expect(geometry.needsCssRotation).toBe(true);
+    expect(geometry.rotationDegrees).toBe(90);
+    // The top-left of the upright screen is the buffer's bottom-left.
+    expect(rawPointForDisplayPoint(geometry.inputOrientation, 0, 0)).toEqual({ x: 0, y: 1 });
+  });
+
   test("native compositions retain their canvas geometry without a second CSS rotation", () => {
     const composition = {
       width: 3420,

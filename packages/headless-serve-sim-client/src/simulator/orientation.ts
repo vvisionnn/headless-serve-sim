@@ -39,11 +39,20 @@ export function isLandscapeConfig(
   return !!config && (isLandscapeOrientation(config.orientation) || config.width > config.height);
 }
 
+/** A clockwise turn normalized to 0, 90, 180 or 270 degrees. */
+function quarterTurn(degrees?: number): number {
+  return (((degrees ?? 0) % 360) + 360) % 360;
+}
+
 export function displayStreamConfig<
-  T extends Pick<StreamConfig, "width" | "height" | "orientation">,
+  T extends Pick<StreamConfig, "width" | "height" | "orientation" | "contentRotation">,
 >(config?: T | null): T | null {
   if (!config || config.width <= 0 || config.height <= 0) return null;
-  const landscape = isLandscapeOrientation(config.orientation) || config.width > config.height;
+  // A buffer the device encoded turned is measured as it is shown.
+  const turn = quarterTurn(config.contentRotation);
+  const [w, h] =
+    turn === 90 || turn === 270 ? [config.height, config.width] : [config.width, config.height];
+  const landscape = isLandscapeOrientation(config.orientation) || w > h;
   const width = landscape
     ? Math.max(config.width, config.height)
     : Math.min(config.width, config.height);
@@ -61,9 +70,29 @@ export interface StreamDisplayGeometry {
   inputOrientation?: SimulatorOrientation;
 }
 
+/** The input orientation whose raw↔display mapping undoes a clockwise turn. */
+const ORIENTATION_FOR_TURN: Record<number, SimulatorOrientation> = {
+  90: "landscape_left",
+  180: "portrait_upside_down",
+  270: "landscape_right",
+};
+
 export function streamDisplayGeometry(
-  config?: Pick<StreamConfig, "width" | "height" | "orientation" | "deviceComposition"> | null,
+  config?: Pick<
+    StreamConfig,
+    "width" | "height" | "orientation" | "deviceComposition" | "contentRotation"
+  > | null,
 ): StreamDisplayGeometry {
+  const turn = quarterTurn(config?.contentRotation);
+  if (config && turn !== 0 && ORIENTATION_FOR_TURN[turn]) {
+    const sideways = turn !== 180;
+    return {
+      displayConfig: sideways ? { ...config, width: config.height, height: config.width } : config,
+      rotationDegrees: turn === 270 ? -90 : turn,
+      needsCssRotation: true,
+      inputOrientation: ORIENTATION_FOR_TURN[turn],
+    };
+  }
   if (config?.deviceComposition)
     return { displayConfig: config, rotationDegrees: 0, needsCssRotation: false };
   const displayConfig = displayStreamConfig(config);

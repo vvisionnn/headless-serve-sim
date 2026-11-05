@@ -18,6 +18,8 @@ export interface InspectorProps {
   uiSettingsRevision: number;
   currentApp: { bundleId: string; isReactNative: boolean; pid?: number } | null;
   foldable: boolean;
+  /** A real iPhone/iPad: no simctl-backed tools. */
+  physical?: boolean;
   displayId?: number;
   view: Parameters<typeof DeviceViewTool>[0];
   onOrientationChange: (

@@ -12,6 +12,9 @@
  *   0x03 delta       — non-IDR P-frame
  *   0x04 seed        — JPEG painted before the first IDR decodes
  *   0x06 disposable  — temporal enhancement P-frame; safe to drop
+ *   0x09 codec       — RFC 6381 codec string of an Annex-B stream whose
+ *                      parameter sets travel in-band (a physical device's HEVC);
+ *                      configures the decoder without a description
  *
  * The stream is read incrementally from a `fetch()` ReadableStream, so chunks
  * arrive split across reads. `AvccDemuxer` buffers partial bytes and yields
@@ -23,6 +26,7 @@ export const AVCC_TAG_KEYFRAME = 0x02;
 export const AVCC_TAG_DELTA = 0x03;
 export const AVCC_TAG_SEED = 0x04;
 export const AVCC_TAG_DISPOSABLE_DELTA = 0x06;
+export const AVCC_TAG_CODEC = 0x09;
 
 export type AvccChunkType =
   | "description"
@@ -31,7 +35,8 @@ export type AvccChunkType =
   | "seed"
   | "disposable-delta"
   | "metadata"
-  | "timing";
+  | "timing"
+  | "codec";
 
 export interface AvccChunk {
   type: AvccChunkType;
@@ -47,6 +52,7 @@ const TAG_TO_TYPE: Record<number, AvccChunkType | undefined> = {
   [AVCC_TAG_DISPOSABLE_DELTA]: "disposable-delta",
   0x07: "metadata",
   0x08: "timing",
+  [AVCC_TAG_CODEC]: "codec",
 };
 
 export function decodeBackpressureAction(

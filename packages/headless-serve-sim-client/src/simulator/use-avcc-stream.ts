@@ -249,20 +249,24 @@ export function useAvccStream({
       decoderGeneration++;
     };
 
-    const configureDecoder = (description: Uint8Array) => {
-      currentDescription = description.slice();
-      currentCodec = avcCodecString(currentDescription);
+    /** H.264 arrives with an avcC description; a device's HEVC with only a
+     *  codec string, its parameter sets in-band (Annex-B). */
+    const decoderConfig = (): VideoDecoderConfig => ({
+      codec: currentCodec!,
+      ...(currentDescription ? { description: currentDescription } : {}),
+      optimizeForLatency: true,
+      hardwareAcceleration: "prefer-hardware",
+    });
+
+    const configureDecoder = (codec: string, description: Uint8Array | null) => {
+      currentDescription = description?.slice() ?? null;
+      currentCodec = codec;
       closeDecoder();
       decoder = makeDecoder(decoderGeneration);
       awaitingKeyframe = true;
       configuredAtMs = performance.now();
       try {
-        decoder.configure({
-          codec: currentCodec,
-          description: currentDescription,
-          optimizeForLatency: true,
-          hardwareAcceleration: "prefer-hardware",
-        });
+        decoder.configure(decoderConfig());
       } catch (e) {
         onError?.(`config: ${(e as Error).message}`);
         onDecoderError?.();
@@ -278,16 +282,11 @@ export function useAvccStream({
       recoveries++;
       awaitingKeyframe = true;
       closeDecoder();
-      if (currentDescription && currentCodec) {
+      if (currentCodec) {
         decoder = makeDecoder(decoderGeneration);
         configuredAtMs = performance.now();
         try {
-          decoder.configure({
-            codec: currentCodec,
-            description: currentDescription,
-            optimizeForLatency: true,
-            hardwareAcceleration: "prefer-hardware",
-          });
+          decoder.configure(decoderConfig());
         } catch (e) {
           onError?.(`config: ${(e as Error).message}`);
           onDecoderError?.();
@@ -306,9 +305,14 @@ export function useAvccStream({
         | "seed"
         | "disposable-delta"
         | "metadata"
-        | "timing",
+        | "timing"
+        | "codec",
       payload: Uint8Array,
     ) => {
+      if (type === "codec") {
+        configureDecoder(new TextDecoder().decode(payload), null);
+        return;
+      }
       if (type === "timing") {
         sourceTiming = undefined;
         if (payload.byteLength === 24) {
@@ -370,7 +374,7 @@ export function useAvccStream({
         onEncoded?.({ type: "description", data: payload });
         // A reconfigure invalidates any in-flight decodes for the old config and
         // requires a fresh IDR before any delta will decode.
-        configureDecoder(payload);
+        configureDecoder(avcCodecString(payload), payload);
         return;
       }
       // keyframe | reference delta | disposable temporal enhancement delta

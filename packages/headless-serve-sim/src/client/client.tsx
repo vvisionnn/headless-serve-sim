@@ -88,7 +88,7 @@ import { useScreenRecording } from "./hooks/use-screen-recording";
 import { useUploadToasts, type UploadToast } from "./hooks/use-upload-toasts";
 import { useWebKitDevtools } from "./hooks/use-webkit-devtools";
 import { avccFallbackReducer, initialAvccFallback, AVCC_FRAME_TIMEOUT_MS } from "./avcc-fallback";
-import { parseSimctlList, type SimDevice } from "./utils/devices";
+import { isPhysicalUdid, parseSimctlList, withPhones, type SimDevice } from "./utils/devices";
 import { fileExtension } from "./utils/drop";
 import {
   execOnHost,
@@ -278,9 +278,14 @@ function App() {
       setDevicesError(null);
     }
     try {
-      const res = await execOnHost("xcrun simctl list devices available -j");
+      const [res, phones] = await Promise.all([
+        execOnHost("xcrun simctl list devices available -j"),
+        fetch(simEndpoint("api/physical-devices"))
+          .then((r) => (r.ok ? (r.json() as Promise<Parameters<typeof withPhones>[1]>) : []))
+          .catch(() => []),
+      ]);
       if (res.exitCode !== 0) throw new Error(res.stderr || "simctl list failed");
-      setDevices(parseSimctlList(res.stdout));
+      setDevices(withPhones(parseSimctlList(res.stdout), phones));
       setDevicesError(null);
     } catch (err) {
       setDevicesError(err instanceof Error ? err.message : "Failed to list devices");
@@ -873,6 +878,7 @@ function AppWithConfig({
   // so the stage follows this instead. Set at once when we turn it, confirmed
   // from devicectl whenever the app's orientation moves.
   const [deviceOrientation, setDeviceOrientation] = useState<SimulatorOrientation | null>(null);
+  const physical = liveStreamConfig?.physical === true || isPhysicalUdid(config.device);
   const activeStreamConfig = withDeviceOrientation(
     resolveActiveScreenConfig({
       live: liveStreamConfig,
@@ -881,7 +887,7 @@ function AppWithConfig({
       fallback:
         config.deviceFrameSpec?.nativeScreen ?? fallbackScreenSize(deviceType, resolvedDeviceName),
     }),
-    foldable ? null : deviceOrientation,
+    foldable || physical ? null : deviceOrientation,
   );
   // The helper's capability decides. Until a foldable's helper has said either
   // way, expect its composite rather than drawing a stand-in phone that the
@@ -1057,6 +1063,8 @@ function AppWithConfig({
     (error: unknown) => inputErrorToast(error instanceof Error ? error.message : String(error)),
     [inputErrorToast],
   );
+  // A real iPhone/iPad takes all input over its helper's WebSocket; the
+  // native simulator input paths do not apply.
   const keyboardQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const queueKeyboard = useCallback(
     (operation: () => Promise<unknown>) => {
@@ -1067,7 +1075,7 @@ function AppWithConfig({
   const onStreamTouch = useCallback(
     (data: any) => {
       if (!admitTouch(data?.type)) return;
-      if (deviceType === "ipad") {
+      if (deviceType === "ipad" && !physical) {
         queueKeyboard(async () => {
           const handled = await hostDeviceTouchRequest({
             device: config.device,
@@ -1102,7 +1110,7 @@ function AppWithConfig({
         });
       }
     },
-    [admitTouch, deviceType, config.device, queueKeyboard, sendWs, logEvent],
+    [admitTouch, deviceType, physical, config.device, queueKeyboard, sendWs, logEvent],
   );
   const onStreamMultiTouch = useCallback(
     (data: any) => {
@@ -1222,7 +1230,7 @@ function AppWithConfig({
     ?.orientation;
   const deviceOrientationKnown = useRef(false);
   useEffect(() => {
-    if (foldable || !streaming) return;
+    if (foldable || physical || !streaming) return;
     if (!confirmsOrientation(Date.now(), turnCommandedAt.current)) return;
     let stopped = false;
     const edit = deviceOrientationEdit.current;
@@ -1242,7 +1250,7 @@ function AppWithConfig({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [foldable, streaming, config.device, reportedOrientation]);
+  }, [foldable, physical, streaming, config.device, reportedOrientation]);
   useEffect(() => {
     if (!nativeComposition) {
       deviceViewRef.current = null;
@@ -1356,6 +1364,10 @@ function AppWithConfig({
 
   const sendKey = useCallback(
     (type: "down" | "up", usage: number) => {
+      if (physical) {
+        sendWs(0x06, { type, usage });
+        return;
+      }
       queueKeyboard(() =>
         hostDeviceMotionRequest({
           device: config.device,
@@ -1365,10 +1377,22 @@ function AppWithConfig({
         }),
       );
     },
-    [config.device, queueKeyboard],
+    [config.device, queueKeyboard, physical, sendWs],
   );
   const sendClipboardShortcut = useCallback(
     (action: "copy" | "cut" | "paste") => {
+      if (physical) {
+        // ⌘C / ⌘X / ⌘V on the device's own keyboard input.
+        const usage = { copy: 0x06, cut: 0x1b, paste: 0x19 }[action];
+        for (const [type, u] of [
+          ["down", 0xe3],
+          ["down", usage],
+          ["up", usage],
+          ["up", 0xe3],
+        ] as const)
+          sendWs(0x06, { type, usage: u });
+        return;
+      }
       queueKeyboard(() =>
         hostDeviceMotionRequest({
           device: config.device,
@@ -1377,7 +1401,7 @@ function AppWithConfig({
         }),
       );
     },
-    [config.device, queueKeyboard],
+    [config.device, queueKeyboard, physical, sendWs],
   );
 
   // Subscribe to app-state SSE.
@@ -2312,6 +2336,7 @@ function AppWithConfig({
     uiSettingsRevision,
     currentApp,
     foldable,
+    physical,
     displayId: activeStreamConfig.displayId,
     view: {
       bezels: showBezels,

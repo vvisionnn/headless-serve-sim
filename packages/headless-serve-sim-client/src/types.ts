@@ -37,6 +37,14 @@ export interface StreamConfig {
   orientation?: SimulatorOrientation;
   /** Real interface orientation; `orientation` stays portrait under device composition. */
   interfaceOrientation?: SimulatorOrientation;
+  /**
+   * Clockwise turn, in degrees, that shows the stream's buffer upright. A
+   * physical device can encode its interface turned (an iPad's portrait UI
+   * in a landscape buffer); simulators leave this unset.
+   */
+  contentRotation?: number;
+  /** The stream comes from a physical device rather than a simulator. */
+  physical?: boolean;
   /** The panel input lands on; width/height are raw panel pixels when known. */
   activeDisplay?: {
     id: number;

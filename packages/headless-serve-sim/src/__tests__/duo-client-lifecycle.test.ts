@@ -49,7 +49,16 @@ test("browser typing and Cmd+K use the persistent native keyboard route", async 
   const client = await source();
   expect(client.includes('command: "key"')).toBe(true);
   expect(client.includes('command: "software-keyboard"')).toBe(true);
-  expect(client.includes("sendWs(0x06, { type, usage })")).toBe(false);
+  // Only a physical device, which has no native keyboard route, types over the stream socket.
+  expect(client.match(/sendWs\(0x06, \{ type, usage \}\)/g)).toHaveLength(1);
+  expect(client).toMatch(/if \(physical\) \{\s*sendWs\(0x06, \{ type, usage \}\);/);
+});
+
+test("a physical device's stage follows its helper, not the simulator's held orientation", async () => {
+  const client = await source();
+  // The phone's helper reports the interface orientation and the picture's turn itself.
+  expect(client).toContain("foldable || physical ? null : deviceOrientation");
+  expect(client).toContain("if (foldable || physical || !streaming) return;");
 });
 
 test("a new preview releases native modifier state left by an unloaded page", async () => {
