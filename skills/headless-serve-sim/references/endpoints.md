@@ -26,6 +26,8 @@ Each running helper has a state file at `$TMPDIR/headless-serve-sim/server-<UDID
 }
 ```
 
+A connected iPhone or iPad has the same file with `"kind": "physical"`; its `streamUrl` is `/stream.avcc` (HEVC), and its helper also serves `/screenshot` (PNG), `/record/start?path=…`, `/record/stop` and `/stream-metrics`. See [real-devices.md](real-devices.md).
+
 Read the file for the device you care about. Do not glob the directory and pick the first entry; other agents may own those files.
 
 ```sh

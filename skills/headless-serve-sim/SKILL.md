@@ -1,12 +1,12 @@
 ---
 name: headless-serve-sim
-description: Boot, stream, see and drive Apple simulators (iPhone, foldable iPhone Duo, iPad, Apple Watch) headlessly with the headless-serve-sim CLI, with no Simulator.app window. Use it to tap, swipe, pinch, type, press hardware buttons, rotate or fold a simulator, and to read its accessibility tree to find UI elements. It also takes screenshots, verifies UI in a running app, and injects a fake camera feed. It grants or resets privacy permissions (including push notifications), overrides the status bar, and sets dark mode, text size, VoiceOver and other accessibility options. It reads and writes user defaults, opens deep links, sends test pushes and toggles CoreAnimation debug overlays. Use it to stream a simulator to a browser or phone for a human, or to run several simulators and parallel agents on one Mac. Trigger on "simulator", "iOS sim", "tap the button", "screenshot the app", "preview the app", "headless simulator" or "serve-sim".
+description: Boot, stream, see and drive Apple simulators (iPhone, foldable iPhone Duo, iPad, Apple Watch) and connected real iPhones and iPads headlessly with the headless-serve-sim CLI or its MCP server, with no Simulator.app window. Use it to tap, swipe, pinch, type, press hardware buttons, rotate or fold a simulator, and to read its accessibility tree to find UI elements. It also takes screenshots, verifies UI in a running app, and injects a fake camera feed. It grants or resets privacy permissions (including push notifications), overrides the status bar, and sets dark mode, text size, VoiceOver and other accessibility options. It reads and writes user defaults, opens deep links, sends test pushes and toggles CoreAnimation debug overlays. Use it to stream a simulator to a browser or phone for a human, or to run several simulators and parallel agents on one Mac. It drives a connected real iPhone or iPad the same way, and serves all of this to agents as an MCP server (`headless-serve-sim mcp`). Trigger on "simulator", "iOS sim", "real device", "my iPhone", "connected iPad", "tap the button", "screenshot the app", "preview the app", "headless simulator" or "serve-sim".
 license: Apache-2.0
 ---
 
 # headless-serve-sim
 
-[headless-serve-sim](https://github.com/vvisionnn/headless-serve-sim) is a local preview server and CLI for Apple simulators. It boots a simulator if needed and captures its screen through Apple's private SimulatorKit framework. It streams the screen as hardware H.264, with MJPEG as a fallback, and accepts touch, keyboard and hardware-button input over a WebSocket. It runs headless by default: no Simulator.app window is needed for streaming, input, accessibility, rotation or screenshots. A browser UI is included for the humans watching. Agents drive everything else from the command line.
+[headless-serve-sim](https://github.com/vvisionnn/headless-serve-sim) is a local preview server, CLI and MCP server for Apple simulators and connected iPhones and iPads. It boots a simulator if needed and captures its screen through Apple's private SimulatorKit framework. It streams the screen as hardware H.264, with MJPEG as a fallback, and accepts touch, keyboard and hardware-button input over a WebSocket. It runs headless by default: no Simulator.app window is needed for streaming, input, accessibility, rotation or screenshots. A browser UI is included for the humans watching. Agents drive everything else from the command line.
 
 This skill covers the CLI surface, the mental model, which command to reach for, and the gotchas that cost time. It is project-agnostic: it works with any app (SwiftUI, UIKit, React Native, Flutter, web views) in any repository.
 
@@ -72,6 +72,18 @@ Without mise, download `headless-serve-sim-darwin-arm64.tar.gz` from the [latest
 - **Coordinates are normalized 0..1**, measured on the screen as it currently looks (the screenshot's orientation), with (0,0) top-left. After a rotation you still think in what-you-see coordinates; the helper maps them onto the panel.
 - **Headless is the default.** `--headed` also opens Simulator.app (DeviceHub.app on Xcode 27+). headless-serve-sim never shuts a simulator down on exit; that is your job.
 
+## The MCP server
+
+`headless-serve-sim mcp` serves the device tools to an agent over MCP (stdio). The Claude Code plugin registers it; anywhere else add `{"command": "headless-serve-sim", "args": ["mcp"]}`. When it is available, prefer it to the CLI for driving a device: it works the same on simulators and real devices, and it does the bookkeeping (helpers, element refs, waiting for the screen to settle) that the CLI leaves to you.
+
+- `list_devices`, then `select_device` (or `start_simulator`). With exactly one device in use the tools pick it.
+- See: `take_screenshot` (a JPEG sized in points), `list_elements` (refs `e1`…, labels, frames in points), `get_foreground_app`, `wait_for`.
+- Act: `tap`, `tap_text`, `double_tap`, `long_press`, `swipe`, `scroll`, `scroll_to`, `drag`, `pinch`, `gesture`, `type_text`, `fill`, `press_key`, `hide_keyboard`, `press_button`, `rotate`, `go_back`, `handle_alert`.
+- Apps and settings: `list_apps`, `launch_app`, `terminate_app`, `install_app`, `uninstall_app`, `open_url`, `open_settings`, `build_and_run`, `set_appearance`, `set_accessibility`, `set_location`, `clear_location`, `get_clipboard`, `set_clipboard`, `list_crashes`, `get_crash`, `download_app_container`, `start_recording`, `stop_recording`.
+- `batch_commands` runs several in order and stops at the first failure; `request_human_action` hands a step (Face ID, a passcode) to the user.
+
+Coordinates are screen points, as in `list_elements` and screenshots. Element arguments take a ref, an identifier or label text. Read the screen once per screen and act on its refs; read again after something changes it.
+
 ## Starting and stopping
 
 | Goal | Command | Output and notes |
@@ -90,6 +102,8 @@ In the JSON, `url` is the **helper** base URL (`http://127.0.0.1:3100`), not the
 
 | I want to… | Use | Reference |
 |---|---|---|
+| Drive a device from an agent | The MCP server: `headless-serve-sim mcp` | [The MCP server](#the-mcp-server) |
+| Use a connected iPhone or iPad | Name it or pass its UDID, like a simulator | [real-devices.md](references/real-devices.md) |
 | Tap something | `headless-serve-sim tap <x> <y> -d <UDID>` | [gestures.md](references/gestures.md) |
 | Tap an element by its label | `curl <helper>/ax`, compute the centre, then `tap` | [workflows.md](references/workflows.md#1-tap-an-element-by-accessibility-label) |
 | Swipe, scroll, drag or pull down | `gesture` (begin → move… → end), or one WebSocket for precise timing | [gestures.md](references/gestures.md) |
@@ -138,6 +152,10 @@ Agents verify with **screenshots and the accessibility tree**, not the video str
 
 If an accessibility lookup finds no match, report "not found". Do not tap a guessed coordinate.
 
+## Real iPhones and iPads
+
+A connected, unlocked, trusted device works with `tap`, `gesture`, `button`, `type`, `rotate`, `screenshot` (PNG) and the helper's `/ax`, `/config` and `/record/*`. The simctl-backed tools (`ui`, `permissions`, `status-bar`, `defaults`, `app-actions`, `document`, `camera`, `motion`) are simulator-only; use the MCP server (`headless-serve-sim mcp`) for apps, settings, location and the clipboard on a device. Accessibility reads take seconds on a device, so read once per screen. Building for a device needs a signing team: if none is set, ask the user to pick one. Details: [real-devices.md](references/real-devices.md).
+
 ## Showing the simulator to a human
 
 The browser preview is for people. To give the user a live view, start the preview server in the background, wait for its `- Local:` line, and share that URL (default `http://localhost:3200`). Then use a preview or browser tool if your host provides one, and always print the URL as a fallback. The page's toolbar has a QR code that opens the stream on a phone on the same Wi-Fi. Full recipe: [workflows.md](references/workflows.md#7-show-the-simulator-to-a-human).
@@ -179,4 +197,5 @@ Only stop what you started. A bare `--kill` stops every helper on the Mac, inclu
 - [references/ca-debug.md](references/ca-debug.md): the CoreAnimation debug overlays.
 - [references/endpoints.md](references/endpoints.md): the helper and preview HTTP/WebSocket surface and the state file.
 - [references/parallel-agents.md](references/parallel-agents.md): several simulators, parallel agents, ports and isolation.
+- [references/real-devices.md](references/real-devices.md): connected iPhones and iPads, the MCP server, signing, timing and limitations.
 - [references/workflows.md](references/workflows.md): end-to-end recipes covering AX taps, deep links, camera, rendering debug, clean slate and human preview.

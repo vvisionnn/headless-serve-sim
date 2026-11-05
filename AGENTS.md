@@ -19,6 +19,11 @@ this repo, contributors use bun.
 - `packages/headless-serve-sim-binary`: the Swift stream helper (`headless-serve-sim-bin`) and
   the native tools (camera injector and helper, accessibility settings, device motion,
   display observer).
+- `packages/headless-serve-sim-device`: the Rust helper for real iPhones and iPads
+  (`headless-serve-sim-device`), on the `idevice` crate. It serves the same endpoints as the
+  Swift helper. The CLI embeds it (`bun run build:device`); `cargo test`, `cargo fmt --check`
+  and `cargo clippy -- -D warnings` run in CI. The agent tools and MCP server are in
+  `packages/headless-serve-sim/src/agent/` and `src/mcp/`, over the backends in `src/backend/`.
 - `skills/headless-serve-sim`: the agent skill for end users. It ships through the
   `.claude-plugin/` marketplace.
 - `design/`: the self-contained "Stage" design preview (`design/serve-sim-design.html`) and
@@ -27,7 +32,7 @@ this repo, contributors use bun.
   `mise run promo` renders it; `mise run promo:preview` gives a scrubbable player.
 - `.claude/skills/release-and-monitor`: cuts and watches a release.
 
-Toolchain: `mise install` (bun, node, gh), plus a full Xcode 26 or newer for the Swift build.
+Toolchain: `mise install` (bun, node, gh, rust), plus a full Xcode 26 or newer for the Swift build.
 Apple Silicon only.
 
 ## Rules
@@ -40,6 +45,10 @@ Apple Silicon only.
   similar commands are blocked, and `TMPDIR` is sandboxed. Tests that need a real simulator
   live in `packages/headless-serve-sim/src/system-tests/` and only run with an explicitly
   leased device (`HEADLESS_SERVE_SIM_SYSTEM_TESTS`, `HEADLESS_SERVE_SIM_SYSTEM_TEST_UDID`).
+- Real-device behavior is measured, not assumed: the helper's tests pin what a device did
+  (buffer orientation, accessibility frames in digitizer points, mirrored landscape names).
+  Check a change on a connected device. Never send the device's accessibility service a
+  request (`processDataFromHost:`): it crashes `axauditd`. Subscribing is the only safe way in.
 - Several identifiers still say `serve-sim` (`SERVE_SIM_*` env vars, the `serve-sim:*`
   localStorage keys, the `/serve-sim-camera-` shm prefix, `design/serve-sim-design.html`).
   The code depends on these names, so don't rename them in a docs pass.

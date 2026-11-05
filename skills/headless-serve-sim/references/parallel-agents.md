@@ -12,7 +12,7 @@ headless-serve-sim runs one helper per simulator, so several devices can stream 
 
 ## Rules that keep parallel runs safe
 
-1. **One simulator per agent.** Two agents tapping the same device corrupt each other's runs.
+1. **One simulator per agent.** Two agents tapping the same device corrupt each other's runs. A real device is shared by everyone on the Mac, so only one agent should drive it at a time.
 2. **Use the UDID everywhere:**
    - every headless-serve-sim call takes `-d "$UDID"`;
    - every `xcrun simctl` call takes `"$UDID"`, never `booted`;

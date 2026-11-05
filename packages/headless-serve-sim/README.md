@@ -70,6 +70,7 @@ Keep the `simcam/`, `simax/`, `simmotion/` and `native-sources/` folders next to
 headless-serve-sim                                         # pick a simulator at http://localhost:3200
 headless-serve-sim "iPhone 17 Pro"                         # boot (if needed) and stream one device
 headless-serve-sim "iPhone 17 Pro" "iPad Pro 13-inch (M5)" # several at once
+headless-serve-sim "Andy’s iPad"                           # a connected iPhone or iPad
 ```
 
 Open the `Local:` URL, then click, swipe and type on the device. <kbd>⌘K</kbd> reaches everything. Stopping the server leaves the simulators booted.
@@ -85,12 +86,12 @@ Open the `Local:` URL, then click, swipe and type on the device. <kbd>⌘K</kbd>
   <tr>
     <td valign="top"><b>Every device at once</b><br /><sub>One helper per simulator, side by side in the Wall, each addressable with <code>-d &lt;udid&gt;</code>.</sub></td>
     <td valign="top"><b>Every control is a command</b><br /><sub>Tap, type, rotate, screenshot, permissions, status bar, push notifications and more.</sub></td>
-    <td valign="top"><b>Built for agents</b><br /><sub>A Claude Code plugin and Agent Skill to see the screen, read the accessibility tree and drive the device.</sub></td>
+    <td valign="top"><b>Built for agents</b><br /><sub>An MCP server, a Claude Code plugin and an Agent Skill to see the screen, read the accessibility tree and drive the device.</sub></td>
   </tr>
   <tr>
     <td valign="top"><b>Real input</b><br /><sub>Multi-touch (<kbd>⌥</kbd> to pinch), edge swipes, Digital Crown, hardware buttons, keyboard and clipboard.</sub></td>
-    <td valign="top"><b>On your phone</b><br /><sub>Scan the toolbar's QR code to use the live simulator from a real phone on your network.</sub></td>
-    <td valign="top"><b>And more</b><br /><sub>Synthetic camera feeds, screen recording, drag-and-drop installs, and the iPhone Duo's hinge.</sub></td>
+    <td valign="top"><b>Real iPhones and iPads</b><br /><sub>A connected device streams and takes input like a simulator, with nothing installed on it.</sub></td>
+    <td valign="top"><b>And more</b><br /><sub>Synthetic camera feeds, screen recording, drag-and-drop installs, the iPhone Duo's hinge, and a QR code to use the live device from your phone.</sub></td>
   </tr>
 </table>
 
@@ -113,6 +114,20 @@ Shortcuts: <kbd>⌘S</kbd> screenshot, <kbd>⇧⌘A</kbd> appearance, <kbd>⇧�
 **Phone preview.** The phone link is tied to one simulator and works until the server stops. By default only the phone page is reachable over the LAN; the desktop controls stay on loopback. `--host 127.0.0.1` turns LAN access off. Binding an explicit routable `--host` also exposes the desktop UI, so do that only on a network you trust or behind a tunnel you control.
 
 </details>
+
+## Real iPhone and iPad
+
+A connected iPhone or iPad works like a simulator: it shows in the Navigator, streams to the Stage, and takes the same taps, swipes, keys, buttons and rotation from the browser, the CLI and agents. Name it or pass its UDID; the Navigator and the MCP `list_devices` tool show what is connected.
+
+It needs the device paired with this Mac (trusted, with Developer Mode on) and unlocked. USB is preferred; a device paired over the network is used when no cable is attached. Nothing is installed on the device.
+
+- **Screen.** The device's own screen-sharing stream: HEVC, about 60 fps while something moves and nothing while the screen is still. It starts when someone watches and stops a few seconds after the last viewer leaves.
+- **Input.** Touch, multi-touch, keys and hardware buttons go straight to the device's input services. Rotation turns the device's interface.
+- **Accessibility.** `/ax` returns the frontmost app's tree in the same shape as a simulator's. The device builds it slowly: about 1–2 s for a cold read, and 2–7 s after input changes the screen. Reads within the same screen are instant.
+- **Apps and settings.** Installing, launching, appearance, text size, VoiceOver, location, the clipboard and crash logs go through `devicectl` from your Xcode.
+- **Idle.** With no viewer and no agent, the helper holds no stream and no accessibility connection.
+
+Limitations: there is no camera injection, status-bar override, push simulation or Duo hinge on a real device. Accessibility text sizes need _Larger Accessibility Sizes_ switched on on the device. Building for a device needs a signing team (see [Agents](#agents)). Tested with Xcode 27 on an iPad Pro over USB; Wi‑Fi is untested.
 
 ## CLI
 
@@ -189,7 +204,21 @@ Run `permissions`, `status-bar`, `defaults`, `app-actions` or `document` with no
 
 ## Agents
 
-This repository is a Claude Code plugin marketplace. Install the plugin to give Claude the `headless-serve-sim` skill:
+`headless-serve-sim mcp` is an MCP server (stdio) with the tools an agent needs to drive simulators and real devices: list and select devices, screenshots sized in points, the accessibility tree with element refs, tap, swipe, drag, pinch, type, keys, buttons, rotation, alerts, apps, settings, location, the clipboard, crash logs and app containers, screen recording, and `build_and_run` for an Xcode scheme. It is part of the same executable, so there is nothing else to install:
+
+```sh
+claude mcp add headless-serve-sim -- headless-serve-sim mcp
+```
+
+```json
+{ "mcpServers": { "headless-serve-sim": { "command": "headless-serve-sim", "args": ["mcp"] } } }
+```
+
+Coordinates are screen points, as in `list_elements` and `take_screenshot`. When exactly one device is in use the tools pick it; otherwise the agent calls `select_device`. The server starts a device's helper on demand and leaves it running for the preview or the next agent.
+
+Building for a real device needs an Apple development team. Without one, `build_and_run` lists the teams signed in to Xcode and asks the agent to have the user pick one; the team passed to `build_and_run` is remembered in `~/.config/headless-serve-sim/config.json`.
+
+This repository is also a Claude Code plugin marketplace. The plugin gives Claude the `headless-serve-sim` skill and registers the MCP server (with the `headless-serve-sim` you installed):
 
 ```text
 /plugin marketplace add vvisionnn/headless-serve-sim
@@ -242,14 +271,16 @@ To open the preview in Claude Code Desktop's preview pane, add a server to `.cla
    /ax /config /foreground /metrics
         │  state file: $TMPDIR/headless-serve-sim/server-<udid>.json
         ▼
- headless-serve-sim                preview server (:3200)
+ headless-serve-sim                preview server (:3200), MCP server (stdio)
    serves the Stage UI, proxies each helper under /helper/<udid>,
    runs simctl-backed tools, log streaming, the Web Inspector bridge
         ▼
  Browser                           WebCodecs decode, input, inspector, console
 ```
 
-The CLI and preview server are TypeScript, compiled with `bun build --compile` into one executable that embeds the Swift helper. The helper captures frames from SimulatorKit without screen recording, encodes them with VideoToolbox, and injects input the way Simulator.app does, linking against your active Xcode's SimulatorKit. The preview proxies every helper, so a remote viewer only needs port 3200.
+A real device has a Rust helper in place of the Swift one, with the same endpoints plus `/screenshot` and `/record/*`. It reaches the device through CoreDevice's tunnel (usbmux, then the device's own services): the screen-sharing service for HEVC video, the HID services for input, the accessibility audit service for `/ax`, and device control for orientation.
+
+The CLI and preview server are TypeScript, compiled with `bun build --compile` into one executable that embeds both helpers. The helper captures frames from SimulatorKit without screen recording, encodes them with VideoToolbox, and injects input the way Simulator.app does, linking against your active Xcode's SimulatorKit. The preview proxies every helper, so a remote viewer only needs port 3200.
 
 <details>
 <summary>Embedding the preview in your own dev server</summary>
@@ -266,6 +297,7 @@ The preview UI is also a Connect-style middleware (`simMiddleware`, from `packag
 mise install                                      # bun, node and gh at the pinned versions
 bun install
 bun run build:swift                               # the Swift helper and native tools
+bun run build:device                              # the Rust helper for real devices (Rust from mise)
 bun run --cwd packages/headless-serve-sim build   # the CLI, the compiled binary and the UI
 bun run --cwd packages/headless-serve-sim dev     # dev server with live reload (PORT, default 3200)
 bun run check                                     # format, lint, typecheck, knip and hermetic tests
@@ -276,6 +308,7 @@ bun run check                                     # format, lint, typecheck, kni
 | `packages/headless-serve-sim`        | The CLI, the preview server and the Stage web UI. |
 | `packages/headless-serve-sim-binary` | The Swift stream helper and the native tools.     |
 | `packages/headless-serve-sim-client` | The streaming client library.                     |
+| `packages/headless-serve-sim-device` | The Rust helper for real iPhones and iPads.       |
 | `design/`                            | The Stage design reference and the promo film.    |
 | `skills/headless-serve-sim`          | The agent skill.                                  |
 
