@@ -105,6 +105,21 @@ func settle(_ pump: DuoFramePump) async {
         guard closedAngles == [0] else {
             fatalError("an unknown hinge with the cover display lit must compose closed: \(closedAngles)")
         }
+        // If hinge readback remains unavailable when the inner display lights up,
+        // the fallback must follow the active display instead of leaving the
+        // mesh folded edge-on at 0 degrees.
+        closedPump.update(displayId: 3)
+        await settle(closedPump)
+        let openedFallback = await closed.angles.last
+        guard openedFallback == 180 else {
+            fatalError("an unknown hinge switching to the inner display must compose open: \(String(describing: openedFallback))")
+        }
+        closedPump.update(displayId: 1)
+        await settle(closedPump)
+        let reclosedFallback = await closed.angles.last
+        guard reclosedFallback == 0 else {
+            fatalError("an unknown hinge switching back to the cover display must compose closed: \(String(describing: reclosedFallback))")
+        }
         closedPump.stop()
         let seam = FocusRecorder()
         let seamPump = DuoFramePump { _, state in await seam.record(state) }

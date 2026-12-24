@@ -21,6 +21,7 @@ final class DuoFramePump {
     private var focus = DuoMotion(value: 0, target: 0)
     private var seededFocus = false
     private var seededHinge = false
+    private var hasComposed = false
     private var lastStep = ProcessInfo.processInfo.systemUptime
     private var revision: UInt64 = 0
     private var running = false
@@ -97,14 +98,21 @@ final class DuoFramePump {
         if changed { schedule() }
     }
 
+    private func syncFallbackHinge(waited: TimeInterval) {
+        guard !seededHinge, waited >= hingeGrace, seededFocus else { return }
+        let inferred: Double = focus.target == 90 ? 0 : 180
+        if !hasComposed {
+            hinge = DuoMotion(value: inferred, target: inferred)
+        } else if hinge.target != inferred {
+            hinge.target = inferred
+        }
+    }
+
     private func schedule() {
         lock.lock()
         guard !running, !stopped, !panels.isEmpty else { lock.unlock(); return }
         let waited = ProcessInfo.processInfo.systemUptime - created
-        if !seededHinge && waited >= hingeGrace && seededFocus && focus.target == 90 {
-            // Still no hinge sample: the lit cover display means it's closed.
-            hinge = DuoMotion(value: 0, target: 0)
-        }
+        syncFallbackHinge(waited: waited)
         if !seededHinge && waited < hingeGrace {
             let retry = !graceRetryScheduled
             graceRetryScheduled = true
@@ -126,6 +134,8 @@ final class DuoFramePump {
         defer { lock.unlock() }
         guard !stopped else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
+        syncFallbackHinge(waited: now - created)
+        hasComposed = true
         let dt = now - lastStep
         lastStep = now
         _ = hinge.step(dt)
