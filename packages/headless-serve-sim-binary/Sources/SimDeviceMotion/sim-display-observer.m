@@ -11,30 +11,10 @@
 #include <math.h>
 #import <dispatch/dispatch.h>
 
-typedef const void *HIDRef;
-extern HIDRef IOHIDEventSystemClientCreateWithType(CFAllocatorRef, int, CFDictionaryRef);
-extern CFArrayRef IOHIDEventSystemClientCopyServices(HIDRef);
-extern CFTypeRef IOHIDServiceClientCopyProperty(HIDRef, CFStringRef);
-extern CFTypeRef IOHIDServiceClientCopyEvent(HIDRef, uint32_t, HIDRef, uint32_t);
-extern double IOHIDEventGetFloatValue(HIDRef, uint32_t);
+#import "sim-hinge.h"
 
-static NSNumber *readHinge(HIDRef client) {
-    if (!client) return nil;
-    CFArrayRef services = IOHIDEventSystemClientCopyServices(client);
-    if (!services) return nil;
-    NSNumber *angle = nil;
-    for (CFIndex i = 0; i < CFArrayGetCount(services); i++) {
-        HIDRef service = CFArrayGetValueAtIndex(services, i);
-        CFTypeRef product = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
-        BOOL hinge = product && CFEqual(product, CFSTR("CoreMotion_DeviceStateRelay_Crane"));
-        if (product) CFRelease(product);
-        if (!hinge) continue;
-        CFTypeRef event = IOHIDServiceClientCopyEvent(service, 44, NULL, 0);
-        if (event) { double value = IOHIDEventGetFloatValue(event, (44 << 16) | 1); if (isfinite(value) && value >= 0 && value <= 180) angle = @(value); CFRelease(event); }
-        break;
-    }
-    CFRelease(services);
-    return angle;
+static NSNumber *readHinge(IOHIDEventSystemClientRef client) {
+    return simReadHingeAngle(client, NULL);
 }
 
 static NSData *snapshotData(NSArray *displays, NSNumber *angle, NSDictionary **previous) {
@@ -86,7 +66,7 @@ int main(void) {
             return 1;
         }
         NSDictionary *previous = nil;
-        HIDRef sensors = IOHIDEventSystemClientCreateWithType(NULL, 1, NULL);
+        IOHIDEventSystemClientRef sensors = IOHIDEventSystemClientCreateWithType(NULL, 1, NULL);
         watchInput();
         while (YES) {
             @autoreleasepool {

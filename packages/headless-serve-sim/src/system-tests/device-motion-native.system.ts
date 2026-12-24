@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 // Waits below are hang guards sized for any machine; tests must outlive them.
 setDefaultTimeout(120_000);
@@ -13,6 +13,7 @@ const nativeRoot = join(import.meta.dir, "../../../headless-serve-sim-binary");
 const build = join(nativeRoot, "Sources/SimDeviceMotion/build.sh");
 const output = join(nativeRoot, "dist/simmotion");
 const binary = join(output, "headless-serve-sim-device-motion");
+const observerBinary = join(output, "headless-serve-sim-display-observer");
 
 function invoke(input: string) {
   return spawnSync("xcrun", ["simctl", "spawn", udid!, binary], {
@@ -97,6 +98,52 @@ describeWithSim("native motion helper on an explicitly leased Duo simulator", ()
     expect(reply.commandedAngle).toBeNull();
     expect(reply.observedAgeMs).toBeGreaterThanOrEqual(0);
     expect(reply.observedAgeMs).toBeLessThan(60_000);
+  });
+
+  test("display observer streams the observed hinge angle alongside displays", async () => {
+    const set = invoke('{"id":1,"command":"angle","angle":112.5}\n');
+    expect(set.status).toBe(0);
+    statusAtAngle(112.5);
+    const line = await new Promise<string>((resolve, reject) => {
+      const child = spawn("xcrun", ["simctl", "spawn", udid!, observerBinary], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let buffer = "";
+      let stderr = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(`display observer timed out; stderr=${stderr}`));
+      }, 30_000);
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString();
+      });
+      child.stdout.on("data", (chunk) => {
+        buffer += chunk.toString();
+        const newline = buffer.indexOf("\n");
+        if (newline >= 0) {
+          clearTimeout(timer);
+          child.stdin.end();
+          resolve(buffer.slice(0, newline));
+        }
+      });
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on("exit", (code) => {
+        if (!buffer.includes("\n")) {
+          clearTimeout(timer);
+          reject(new Error(`display observer exited (${code}) before snapshot; stderr=${stderr}`));
+        }
+      });
+    });
+    const snapshot = JSON.parse(line) as {
+      displays: unknown[];
+      hingeAngle: number | null;
+    };
+    expect(Array.isArray(snapshot.displays)).toBe(true);
+    expect(snapshot.displays.length).toBeGreaterThan(0);
+    expect(snapshot.hingeAngle).toBeCloseTo(112.5, 1);
   });
 
   test("rejects out-of-range angles without dispatching", () => {

@@ -38,49 +38,15 @@ static id motionService(MotionServiceDelegate *delegate, BOOL consumer, BOOL key
     return service;
 }
 
-typedef struct __IOHIDEvent *IOHIDEventRef;
-typedef struct __IOHIDEventSystemClient *IOHIDEventSystemClientRef;
+#import "sim-hinge.h"
+
 extern IOHIDEventRef IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef, uint64_t, uint32_t,
     uint32_t, uint32_t, const uint8_t *, CFIndex, uint32_t);
 extern IOHIDEventRef IOHIDEventCreateKeyboardEvent(CFAllocatorRef, uint64_t, uint32_t, uint32_t, Boolean, uint32_t);
-extern IOHIDEventSystemClientRef IOHIDEventSystemClientCreateWithType(CFAllocatorRef, int, CFDictionaryRef);
 extern CFDataRef IOCFSerialize(CFTypeRef, CFOptionFlags);
-typedef struct __IOHIDServiceClient *IOHIDServiceClientRef;
-extern CFArrayRef IOHIDEventSystemClientCopyServices(IOHIDEventSystemClientRef);
-extern CFTypeRef IOHIDServiceClientCopyProperty(IOHIDServiceClientRef, CFStringRef);
-extern IOHIDEventRef IOHIDServiceClientCopyEvent(IOHIDServiceClientRef, uint32_t, IOHIDEventRef, uint32_t);
-extern uint32_t IOHIDEventGetType(IOHIDEventRef);
-extern double IOHIDEventGetFloatValue(IOHIDEventRef, uint32_t);
-extern uint64_t IOHIDEventGetTimeStamp(IOHIDEventRef);
 
 static NSNumber *readAngle(IOHIDEventSystemClientRef client, NSNumber **ageMs) {
-    CFArrayRef services = IOHIDEventSystemClientCopyServices(client);
-    if (!services) return nil;
-    NSNumber *angle = nil;
-    for (CFIndex i = 0; i < CFArrayGetCount(services); i++) {
-        IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
-        CFTypeRef product = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
-        BOOL hinge = product && CFEqual(product, CFSTR("CoreMotion_DeviceStateRelay_Crane"));
-        if (product) CFRelease(product);
-        if (!hinge) continue;
-        IOHIDEventRef event = IOHIDServiceClientCopyEvent(service, 44, NULL, 0);
-        if (event) {
-            if (IOHIDEventGetType(event) == 44) {
-                double value = IOHIDEventGetFloatValue(event, (44 << 16) | 1);
-                if (isfinite(value) && value >= 0 && value <= 180) {
-                    angle = @(value);
-                    uint64_t stamp = IOHIDEventGetTimeStamp(event), now = mach_absolute_time();
-                    mach_timebase_info_data_t timebase;
-                    mach_timebase_info(&timebase);
-                    if (stamp && stamp <= now) *ageMs = @((double)(now - stamp) * timebase.numer / timebase.denom / 1e6);
-                }
-            }
-            CFRelease(event);
-        }
-        if (angle) break;
-    }
-    CFRelease(services);
-    return angle;
+    return simReadHingeAngle(client, ageMs);
 }
 
 // Payload adapted from artemnovichkov/hinge (MIT; see LICENSE-hinge).
