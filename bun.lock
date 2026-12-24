@@ -16,7 +16,7 @@
     },
     "packages/headless-serve-sim": {
       "name": "headless-serve-sim",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "bin": {
         "headless-serve-sim": "dist/headless-serve-sim.js",
       },

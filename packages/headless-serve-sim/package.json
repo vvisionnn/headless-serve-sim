@@ -1,6 +1,6 @@
 {
   "name": "headless-serve-sim",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Boot, stream and drive Apple simulators (iPhone, iPad, Apple Watch) headlessly from the browser, the command line and AI agents.",
   "type": "module",
   "author": {
